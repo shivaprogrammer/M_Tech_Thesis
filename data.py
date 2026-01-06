@@ -44,13 +44,21 @@ class dataset_handler:
 
         return dataset
     
-def get_weighted_sampler(df, label_level = 'low'):
-    class_sample_count = np.array(df[label_level].value_counts().sort_index())
+def get_weighted_sampler(df, label_level='low'):
+    # Ensure labels are categorical integers
+    labels = pd.Categorical(df[label_level])
+    label_indices = labels.codes  # 0,1,2,... per class
+
+    class_sample_count = np.array(pd.Series(label_indices).value_counts().sort_index())
     class_weight = 1. / class_sample_count
-    samples_weight = np.array([class_weight[t] for t in df[label_level]])
+
+    samples_weight = np.array([class_weight[t] for t in label_indices])
     samples_weight = torch.from_numpy(samples_weight)
-    sampler = WeightedRandomSampler(samples_weight.type('torch.DoubleTensor'), len(samples_weight), replacement=True)
+    sampler = WeightedRandomSampler(samples_weight.type(torch.DoubleTensor),
+                                    len(samples_weight),
+                                    replacement=True)
     return sampler
+
 
 class AddTrigger(object):
     def __init__(self, square_size=5, square_loc=(26,26)):
@@ -156,10 +164,10 @@ class fitzpatrick17k:
             transforms.RandomGrayscale(p=0.2),
             transforms.ToTensor()])
 
-        predefined_root_dir = '/afs/crc.nd.edu/user/q/qkong2/fairprune/finalfitz17k/finalfitz17k' # specify the image dir
-        train_df = pd.read_csv('/afs/crc.nd.edu/user/q/qkong2/Private/Fair-Multi-Exit-Framework-master/fitzpatrick17k/fitzpatrick17k_train.csv')
-        vali_df = pd.read_csv('/afs/crc.nd.edu/user/q/qkong2/Private/Fair-Multi-Exit-Framework-master/fitzpatrick17k/fitzpatrick17k_vali.csv')
-        test_df = pd.read_csv('/afs/crc.nd.edu/user/q/qkong2/Private/Fair-Multi-Exit-Framework-master/fitzpatrick17k/fitzpatrick17k_test.csv')
+        predefined_root_dir = '/data/m24csa029/MTP/skin_leison/Sensitive-Channel-Pruning/data/fitzpatrick17k/images2' # specify the image dir
+        train_df = pd.read_csv('/data/m24csa029/MTP/skin_leison/Sensitive-Channel-Pruning/data/fitzpatrick17k/fitzpatrick17k_train.csv')
+        vali_df = pd.read_csv('/data/m24csa029/MTP/skin_leison/Sensitive-Channel-Pruning/data/fitzpatrick17k/fitzpatrick17k_vali.csv')
+        test_df = pd.read_csv('/data/m24csa029/MTP/skin_leison/Sensitive-Channel-Pruning/data/fitzpatrick17k/fitzpatrick17k_test.csv')
         use_cuda = torch.cuda.is_available()
         kwargs = {'num_workers': 16, 'pin_memory': True} if use_cuda else {}
         sampler = get_weighted_sampler(train_df, label_level='low')
@@ -190,18 +198,14 @@ class fitzpatrick17k:
 class Fitzpatrick17k_dataset_transform(Dataset):
 
     def __init__(self, df=None, root_dir=None, transform=None):
-        """
-        Args:
-            train: True for training, False for testing
-            transform (callable, optional): Optional transform to be applied
-                on a sample.
-            csv_file (string): Path to the csv file with annotations.
-            root_dir (string): Directory with all the images.
-        """
         assert df is not None
         self.df = df
         self.root_dir = root_dir
         self.transform = transform
+
+        # Build label map once (string → int)
+        unique_labels = sorted(self.df['high'].unique())
+        self.label_map = {lbl: i for i, lbl in enumerate(unique_labels)}
 
     def __len__(self):
         return len(self.df)
@@ -209,6 +213,7 @@ class Fitzpatrick17k_dataset_transform(Dataset):
     def __getitem__(self, idx):
         if torch.is_tensor(idx):
             idx = idx.tolist()
+
         img_name = os.path.join(self.root_dir,
                                 self.df.loc[self.df.index[idx], 'hasher']+'.jpg')
         img = Image.open(img_name)
@@ -219,7 +224,11 @@ class Fitzpatrick17k_dataset_transform(Dataset):
         hasher = self.df.loc[self.df.index[idx], 'hasher']
         high = self.df.loc[self.df.index[idx], 'high']
         mid = self.df.loc[self.df.index[idx], 'mid']
-        low = self.df.loc[self.df.index[idx], 'low']
+
+        # 🔑 Here: convert string label → int
+        label_str = self.df.loc[self.df.index[idx], 'high']
+        label = torch.tensor(self.label_map[label_str], dtype=torch.long)
+
         fitzpatrick = self.df.loc[self.df.index[idx], 'fitzpatrick']
         if 1 <= fitzpatrick <= 3:
             skin_color_binary = 0
@@ -227,20 +236,9 @@ class Fitzpatrick17k_dataset_transform(Dataset):
             skin_color_binary = 1
         else:
             skin_color_binary = 1
+        skin_color_binary = torch.tensor(skin_color_binary, dtype=torch.long)
+
         if self.transform:
             image = self.transform(image)
-#        img1 = self.transform[0](img)
-#        img2 = self.transform[1](img)
-    
-        label = self.df.loc[self.df.index[idx], 'low']
-        sample = {
-                    'image': image,
-                    'high': high,
-                    'mid': mid,
-                    'low': low,
-                    'hasher': hasher,
-                    'fitzpatrick': fitzpatrick,
-                    'skin_color_binary': skin_color_binary,
-                }
+
         return image, label, skin_color_binary, idx
-#        return [img1,img2], label, skin_color_binary, idx

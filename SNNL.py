@@ -10,7 +10,7 @@ import torchvision
 import torch.nn as nn
 import os
 
-os.environ["CUDA_VISIBLE_DEVICES"] = '1'
+os.environ["CUDA_VISIBLE_DEVICES"] = '2'
 
 class SNNLCrossEntropy():
     STABILITY_EPS = 0.00001
@@ -376,7 +376,7 @@ def get_min_n(data, n):
 
 def main():
     device = "cuda"
-    vgg11 = torch.load("200.pth") # input pretrained model here
+    vgg11 = torch.load("/data/m24csa029/MTP/skin_leison/Sensitive-Channel-Pruning/networks/121/vgg11_channel_pruned_iter2/200.pth") # input pretrained model here
     vgg11 = vgg11.to(device)
     layer = vgg11.classifier[0]
 
@@ -391,13 +391,13 @@ def main():
     import csv
     all_feature_map_SNNL = {}
     batch_id = 0
-    csv_file_path = 'SNNL_dic_tmp.csv'
+    csv_file_path = 'SNNL_dic_tmp_3.csv'
     with open(csv_file_path, 'w', newline='', encoding='utf-8') as csvfile:
 
         for image, label, skin_color_binary, idx in tqdm(dataset.train_SNNL_loader):
             image = image.cuda()
             #     print(image)
-            label = label.cuda()  # 'low'
+            label = torch.tensor(label, dtype=torch.long).cuda() # 'low'
             sensitive = skin_color_binary.cuda()  # skin_scale
             #     print(image.shape)
             #     features, feature_map = dump_feature(image, vgg11)
@@ -425,16 +425,28 @@ def main():
     array_list = np.array(list(all_feature_map_SNNL.values()))
     averaged_array = np.mean(array_list, axis=0)
     averaged_list = averaged_array.tolist()
-        
     data_average = np.array(averaged_list)
     x = np.arange(0, data_average.shape[0])
 
-    torch_tensor = torch.from_numpy(data_average)
+    # ====================== PRUNE RATIO ======================
+    prune_ratio = 0.02
+    total_channels = data_average.shape[0]
+    num_to_prune = max(1, int(total_channels * prune_ratio))
 
-    min_5 = get_min_n(data_average, 5) # get sensitive channels with low SNNL score (n = 5, 10, 15, 20, ...)
-    print("min_5:", min_5)
-    mask = data_average < get_min_n(data_average, 5)
-    print("min_5_channels:", x[mask])
+    print(f"Total channels: {total_channels}")
+    print(f"Prune ratio: {prune_ratio*100:.2f}%")
+    print(f"Number of channels to prune: {num_to_prune}")
+
+    sorted_indices = np.argsort(data_average)
+    channels_to_prune = sorted_indices[:num_to_prune]
+    print(f" Channels selected for pruning: {channels_to_prune}")
+
+    # Save results
+    os.makedirs("outputs/SNNL_Channel_AutoRank_3", exist_ok=True)
+    np.save("outputs/SNNL_Channel_AutoRank_3/recommended_channels.npy", channels_to_prune)
+    np.save("outputs/SNNL_Channel_AutoRank_3/channel_snnl_scores.npy", data_average)
+    print(" Saved channels to outputs/SNNL_Channel_AutoRank_3/recommended_channels.npy")
+
 
 if __name__ == '__main__':
     main()
